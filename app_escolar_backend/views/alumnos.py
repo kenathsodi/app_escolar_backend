@@ -8,69 +8,64 @@ from rest_framework import generics
 from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import Group
-import json
+from app_escolar_backend.views.comun import (
+    CAMPOS_USUARIO, respuesta_faltantes, a_fecha, mayusculas
+)
+
+ROL = "alumno"
 
 class AlumnosAll(generics.CreateAPIView):
+    #Obtener todos los alumnos
     permission_classes = (permissions.IsAuthenticated,)
     def get(self, request, *args, **kwargs):
-        user = request.user
-        #TODO: Regresar perfil del usuario
-        return Response({})
+        alumnos = Alumnos.objects.filter(user__is_active=True).order_by("id")
+        lista = AlumnoSerializer(alumnos, many=True).data
+        return Response(lista, 200)
 
 class AlumnosView(generics.CreateAPIView):
     # Permisos por método (sobrescribe el comportamiento default)
-    # Verifica que el usuario esté autenticado para las peticiones GET, PUT y DELETE
     def get_permissions(self):
         if self.request.method in ['GET', 'PUT', 'DELETE']:
             return [permissions.IsAuthenticated()]
         return []  # POST no requiere autenticación
 
-    #Registrar nuevo usuario
+    #Registrar nuevo usuario alumno
     @transaction.atomic
     def post(self, request, *args, **kwargs):
-
-        # Validamos los datos de autenticación del usuario
-        user_serializer = UserSerializer(data=request.data)
-
-        if user_serializer.is_valid():
-            #Grabar datos del usuario --- esto va en la tabla authUser
-            role = request.data['rol']
+        user = UserSerializer(data=request.data)
+        if user.is_valid():
+            error = respuesta_faltantes(request.data, CAMPOS_USUARIO)
+            if error:
+                return error
             first_name = request.data['first_name']
             last_name = request.data['last_name']
             email = request.data['email']
             password = request.data['password']
+            try:
+                fecha_nacimiento = a_fecha(request.data.get("fecha_nacimiento"))
+            except ValueError as e:
+                return Response({"message": str(e)}, 400)
+            if User.objects.filter(Q(email=email) | Q(username=email)).exists():
+                return Response({"message":"El usuario "+email+" ya está registrado"},400)
+            user = User.objects.create( username = email,
+                                        email = email,
+                                        first_name = first_name,
+                                        last_name = last_name,
+                                        is_active = True)
+            user.set_password(password)
+            user.save()
 
-            #Valida si existe el usuario o bien el email registrado
-            if User.objects.filter(email=email).exists():
-                return Response({"message": "Usuario " + email + ", ya está registrado"}, 400)
-
-            #Crea el usuario (create_user ya cifra la contraseña)
-            user = User.objects.create_user(
-                username=email,
-                email=email,
-                password=password,
-                first_name=first_name,
-                last_name=last_name,
-                is_active=True,
-            )
-
-            #Se guarda en la BD el tipo de rol -> Alumno
-            group, created = Group.objects.get_or_create(name=role)
+            # El rol lo define el servidor, no el cliente
+            group, created = Group.objects.get_or_create(name=ROL)
             group.user_set.add(user)
 
-            #Almacenar los datos adicionales del alumno
-            alumno = Alumnos.objects.create(
-                user=user,
-                matricula=request.data.get("matricula"),
-                fecha_nacimiento=request.data.get("fecha_nacimiento") or None,
-                curp=request.data.get("curp"),
-                rfc=(request.data.get("rfc") or "").upper(),
-                edad=request.data.get("edad") or None,
-                telefono=request.data.get("telefono"),
-                ocupacion=request.data.get("ocupacion")
-            )
-            alumno.save()
-
-            return Response({"Alumno creado correctamente": alumno.id}, 201)
-
-        return Response(user_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            alumno = Alumnos.objects.create(user=user,
+                                            matricula= request.data.get("matricula"),
+                                            curp= mayusculas(request.data.get("curp")),
+                                            rfc= mayusculas(request.data.get("rfc")),
+                                            fecha_nacimiento= fecha_nacimiento,
+                                            edad= request.data.get("edad"),
+                                            telefono= request.data.get("telefono"),
+                                            ocupacion= request.data.get("ocupacion"))
+            return Response({"Alumno creado con ID= ": alumno.id }, 201)
+        return Response(user.errors, status=status.HTTP_400_BAD_REQUEST)

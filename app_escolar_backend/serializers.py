@@ -23,9 +23,9 @@ class MaestroSerializer(serializers.ModelSerializer):
         fields = '__all__'
         
 #TODO: Agregar serializer para alumnos
-# class AlumnosSerializer(serializers.ModelSerializer):
-#     user=UserSerializer(read_only=True)
-#     class Meta:
-#         model = Alumnos
-#         fields = '__all__'
+class AlumnoSerializer(serializers.ModelSerializer):
+    user=UserSerializer(read_only=True)
+    class Meta:
+        model = Alumnos
+        fields = '__all__'
 
