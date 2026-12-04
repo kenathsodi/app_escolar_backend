@@ -8,14 +8,23 @@ from rest_framework import generics
 from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import Group
+from django.utils import timezone
 from app_escolar_backend.views.comun import (
-    CAMPOS_USUARIO, respuesta_faltantes, a_fecha, mayusculas
+    CAMPOS_USUARIO, respuesta_faltantes, a_fecha, mayusculas, rol_de, prohibido, buscar_perfil
 )
+from datetime import date
 
 ROL = "alumno"
+ROLES_GESTION = ("administrador", "maestro")
+
+def puede_gestionar(user, alumno):
+    # Un administrador o un maestro gestionan a cualquier alumno; un alumno solo su propio registro
+    rol = rol_de(user)
+    return rol in ROLES_GESTION or (rol == ROL and alumno.user_id == user.id)
 
 class AlumnosAll(generics.CreateAPIView):
     #Obtener todos los alumnos
+    # Necesita permisos de autenticación de usuario para poder acceder a la petición
     permission_classes = (permissions.IsAuthenticated,)
     def get(self, request, *args, **kwargs):
         alumnos = Alumnos.objects.filter(user__is_active=True).order_by("id")
@@ -24,10 +33,63 @@ class AlumnosAll(generics.CreateAPIView):
 
 class AlumnosView(generics.CreateAPIView):
     # Permisos por método (sobrescribe el comportamiento default)
+    # Verifica que el usuario esté autenticado para las peticiones GET, PUT y DELETE
     def get_permissions(self):
         if self.request.method in ['GET', 'PUT', 'DELETE']:
             return [permissions.IsAuthenticated()]
         return []  # POST no requiere autenticación
+
+    #Obtener un alumno por id (GET /alumnos/?id=)
+    def get(self, request, *args, **kwargs):
+        alumno, error = buscar_perfil(Alumnos, request.query_params.get("id"))
+        if error:
+            return error
+        if not puede_gestionar(request.user, alumno):
+            return prohibido("No tienes permiso para ver este alumno")
+        return Response(AlumnoSerializer(alumno).data, 200)
+
+    #Actualizar datos de un alumno (PUT /alumnos/); el email y la contraseña no se modifican
+    @transaction.atomic
+    def put(self, request, *args, **kwargs):
+        alumno, error = buscar_perfil(Alumnos, request.data.get("id"))
+        if error:
+            return error
+        if not puede_gestionar(request.user, alumno):
+            return prohibido("No tienes permiso para editar este alumno")
+        error = respuesta_faltantes(request.data, ["first_name", "last_name"])
+        if error:
+            return error
+        try:
+            fecha_nacimiento = a_fecha(request.data.get("fecha_nacimiento")) or alumno.fecha_nacimiento
+        except ValueError as e:
+            return Response({"message": str(e)}, 400)
+
+        alumno.user.first_name = request.data["first_name"]
+        alumno.user.last_name = request.data["last_name"]
+        alumno.user.save()
+
+        alumno.matricula = request.data.get("matricula", alumno.matricula)
+        alumno.curp = mayusculas(request.data.get("curp", alumno.curp))
+        alumno.rfc = mayusculas(request.data.get("rfc", alumno.rfc))
+        alumno.fecha_nacimiento = date.fromisoformat(request.data["fecha_nacimiento"])
+        alumno.edad = request.data.get("edad", alumno.edad)
+        alumno.telefono = request.data.get("telefono", alumno.telefono)
+        alumno.ocupacion = request.data.get("ocupacion", alumno.ocupacion)
+        alumno.update = timezone.now()
+        alumno.save()
+        return Response({"message": "Alumno actualizado correctamente", "alumno": AlumnoSerializer(alumno).data}, 200)
+
+    #Eliminar por completo un alumno y su usuario (DELETE /alumnos/?id=)
+    @transaction.atomic
+    def delete(self, request, *args, **kwargs):
+        alumno, error = buscar_perfil(Alumnos, request.query_params.get("id"))
+        if error:
+            return error
+        if not puede_gestionar(request.user, alumno):
+            return prohibido("No tienes permiso para eliminar este alumno")
+        # Al borrar el User se eliminan en cascada su perfil y su token
+        alumno.user.delete()
+        return Response({"message": "Alumno eliminado correctamente"}, 200)
 
     #Registrar nuevo usuario alumno
     @transaction.atomic
