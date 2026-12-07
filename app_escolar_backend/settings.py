@@ -59,10 +59,10 @@ STORAGES = {
 CORS_ALLOWED_ORIGINS = [
     'http://localhost:4200',
     'http://localhost:49476',
-    # "https://tu-app.vercel.app",
+    "https://app-escolar-frontend-kenath.vercel.app",
 ]
 
-CSRF_TRUSTED_ORIGINS = ["https://app-escolar-backend-ex4w.onrender.com"]
+CSRF_TRUSTED_ORIGINS = ["https://app-escolar-backend-ex4w.onrender.com", "https://app-escolar-frontend-kenath.vercel.app",]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 CORS_ALLOW_CREDENTIALS = True
